@@ -88,10 +88,39 @@ public class ClientHandler implements Runnable {
                 handleCalcResults();
                 break;
 
+            case CommandCode.CMD_DELETE_STUDENT_REQ:
+                handleDeleteStudent(packet.getPayload());
+                break;
+
             default:
                 tcpServer.log("Cảnh báo: Nhận mã lệnh chưa hỗ trợ: 0x" + Integer.toHexString(cmd));
                 sendError(400, "Mã lệnh không hợp lệ!");
                 break;
+        }
+    }
+
+    private void handleDeleteStudent(String payload) throws IOException {
+        try {
+            if (!DBConnectionManager.isConnected()) {
+                sendError(400, "Server chưa kết nối Cơ sở Dữ liệu! Vui lòng cấu hình kết nối CSDL trước.");
+                return;
+            }
+
+            List<String> ids = JsonUtil.parseDeleteIds(payload);
+            if (ids.isEmpty()) {
+                sendError(400, "Danh sách mã sinh viên cần xóa không được để trống!");
+                return;
+            }
+
+            int deleted = studentDAO.deleteBatchStudents(ids);
+            tcpServer.log(">>> Đã xóa " + deleted + " sinh viên theo yêu cầu từ " + clientAddress);
+            ServerResponseDTO resp = ServerResponseDTO.ok("Đã xóa thành công " + deleted + " sinh viên!");
+            PacketFramingUtil.sendPacket(dos, CommandCode.CMD_DELETE_STUDENT_RESP, JsonUtil.toJson(resp));
+
+            sendUpdatedResults();
+        } catch (Exception e) {
+            tcpServer.log("Lỗi xóa sinh viên: " + e.getMessage());
+            sendError(500, "Lỗi khi xóa sinh viên: " + e.getMessage());
         }
     }
 

@@ -145,6 +145,40 @@ public class StudentDAO {
         }
     }
 
+    /**
+     * Xóa một hoặc nhiều sinh viên theo danh sách MSSV với Transaction an toàn
+     */
+    public int deleteBatchStudents(List<String> studentIds) throws Exception {
+        if (studentIds == null || studentIds.isEmpty()) return 0;
+        synchronized (DB_LOCK) {
+            Connection conn = DBConnectionManager.getConnection();
+            boolean originalAutoCommit = conn.getAutoCommit();
+            conn.setAutoCommit(false);
+            int totalDeleted = 0;
+            try {
+                String sql = "DELETE FROM [dbo].[Students] WHERE [StudentID] = ?";
+                try (PreparedStatement ps = conn.prepareStatement(sql)) {
+                    for (String id : studentIds) {
+                        if (id == null || id.trim().isEmpty()) continue;
+                        ps.setString(1, id.trim());
+                        ps.addBatch();
+                    }
+                    int[] counts = ps.executeBatch();
+                    for (int c : counts) {
+                        if (c > 0) totalDeleted += c;
+                    }
+                }
+                conn.commit();
+                return totalDeleted;
+            } catch (Exception e) {
+                conn.rollback();
+                throw e;
+            } finally {
+                conn.setAutoCommit(originalAutoCommit);
+            }
+        }
+    }
+
     private String calculateRank(double avg) {
         if (avg >= 8.5) return "Xuất sắc";
         if (avg >= 8.0) return "Giỏi";
