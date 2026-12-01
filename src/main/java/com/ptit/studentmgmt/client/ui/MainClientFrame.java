@@ -7,6 +7,7 @@ import com.ptit.studentmgmt.common.dto.StudentDTO;
 import com.ptit.studentmgmt.common.dto.StudentResultDTO;
 import com.ptit.studentmgmt.common.protocol.CommandCode;
 import com.ptit.studentmgmt.common.protocol.ProtocolPacket;
+import com.ptit.studentmgmt.common.util.FileExportUtil;
 import com.ptit.studentmgmt.common.util.FileParserUtil;
 import com.ptit.studentmgmt.common.util.JsonUtil;
 
@@ -21,22 +22,35 @@ import java.awt.GridLayout;
 import java.awt.Insets;
 import java.io.File;
 import java.io.FileWriter;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.regex.Pattern;
 import javax.swing.BorderFactory;
 import javax.swing.JButton;
+import javax.swing.JComboBox;
 import javax.swing.JFileChooser;
 import javax.swing.JFrame;
 import javax.swing.JLabel;
+import javax.swing.JMenuItem;
 import javax.swing.JOptionPane;
 import javax.swing.JPanel;
+import javax.swing.JPopupMenu;
 import javax.swing.JScrollPane;
 import javax.swing.JSplitPane;
 import javax.swing.JTable;
 import javax.swing.JTextField;
+import javax.swing.ListSelectionModel;
+import javax.swing.RowFilter;
 import javax.swing.SwingUtilities;
 import javax.swing.SwingWorker;
 import javax.swing.border.EmptyBorder;
 import javax.swing.border.TitledBorder;
+import javax.swing.DefaultCellEditor;
+import javax.swing.JCheckBox;
+import javax.swing.event.DocumentEvent;
+import javax.swing.event.DocumentListener;
+import javax.swing.table.TableCellRenderer;
+import javax.swing.table.TableRowSorter;
 
 public class MainClientFrame extends JFrame {
     private static final long serialVersionUID = 1L;
@@ -60,7 +74,13 @@ public class MainClientFrame extends JFrame {
     private File selectedFile;
 
     // Thao tác bảng kết quả
+    private JTable tblResults;
+    private TableRowSorter<StudentTableModel> tableSorter;
+    private JTextField txtSearch;
+    private JComboBox<String> cbFilterRank;
     private JButton btnRefreshResults;
+    private JButton btnDeleteSelected;
+    private JButton btnExportCsv;
     private JLabel lblStatusMessage;
 
     // Cơ chế tự động đồng bộ thời gian thực giữa các Client
@@ -212,21 +232,83 @@ public class MainClientFrame extends JFrame {
                 BorderFactory.createEtchedBorder(), "3. Bảng Kết Quả Tính Điểm Từ Server (Mã SV, Họ Tên, Điểm TB)",
                 TitledBorder.LEFT, TitledBorder.TOP, new Font("SansSerif", Font.BOLD, 12), new Color(40, 167, 69)));
 
-        JTable tblResults = new JTable(tableModel);
+        // Thanh tìm kiếm và lọc xếp loại
+        JPanel filterPanel = new JPanel(new FlowLayout(FlowLayout.LEFT, 10, 4));
+        filterPanel.add(new JLabel("Tìm kiếm (MSSV / Họ tên):"));
+        txtSearch = new JTextField(18);
+        filterPanel.add(txtSearch);
+
+        filterPanel.add(new JLabel("Xếp loại:"));
+        cbFilterRank = new JComboBox<>(new String[]{"Tất cả", "Xuất sắc", "Giỏi", "Khá", "Trung bình", "Yếu"});
+        filterPanel.add(cbFilterRank);
+        tableResultPanel.add(filterPanel, BorderLayout.NORTH);
+
+        tblResults = new JTable(tableModel);
+        tableSorter = new TableRowSorter<>(tableModel);
+        tblResults.setRowSorter(tableSorter);
+        tblResults.setSelectionMode(ListSelectionModel.MULTIPLE_INTERVAL_SELECTION);
         tblResults.setRowHeight(25);
         tblResults.getTableHeader().setFont(new Font("SansSerif", Font.BOLD, 12));
         tblResults.getTableHeader().setBackground(new Color(240, 240, 240));
-        tableResultPanel.add(new JScrollPane(tblResults), BorderLayout.CENTER);
-        tblResults.getTableHeader().setBackground(new Color(240, 240, 240));
+
+        // Cột nút "Sửa" cho từng hàng (cột 8)
+        tblResults.getColumnModel().getColumn(8).setPreferredWidth(65);
+        tblResults.getColumnModel().getColumn(8).setMaxWidth(80);
+        tblResults.getColumnModel().getColumn(8).setCellRenderer(new EditButtonRenderer());
+        tblResults.getColumnModel().getColumn(8).setCellEditor(new EditButtonEditor(new JCheckBox()));
+
+        // Context menu chuột phải trên bảng
+        JPopupMenu popupMenu = new JPopupMenu();
+        JMenuItem miDelete = new JMenuItem("Xóa sinh viên đã chọn");
+        miDelete.addActionListener(e -> deleteSelectedStudents());
+        popupMenu.add(miDelete);
+        tblResults.setComponentPopupMenu(popupMenu);
+
         tableResultPanel.add(new JScrollPane(tblResults), BorderLayout.CENTER);
 
+        txtSearch.getDocument().addDocumentListener(new DocumentListener() {
+            @Override
+            public void insertUpdate(DocumentEvent e) { applyTableFilter(); }
+            @Override
+            public void removeUpdate(DocumentEvent e) { applyTableFilter(); }
+            @Override
+            public void changedUpdate(DocumentEvent e) { applyTableFilter(); }
+        });
+        cbFilterRank.addActionListener(e -> applyTableFilter());
+
         JPanel tableBottomBar = new JPanel(new FlowLayout(FlowLayout.RIGHT, 10, 4));
+        btnDeleteSelected = new JButton("Xóa Đã Chọn");
+        btnDeleteSelected.setFont(new Font("SansSerif", Font.BOLD, 11));
+        btnDeleteSelected.setBackground(new Color(220, 53, 69));
+        btnDeleteSelected.setForeground(Color.WHITE);
+        btnDeleteSelected.setFocusPainted(false);
+        btnDeleteSelected.setEnabled(false);
+        btnDeleteSelected.addActionListener(e -> deleteSelectedStudents());
+        tableBottomBar.add(btnDeleteSelected);
+
         btnRefreshResults = new JButton("Làm Mới Bảng Điểm Từ Server");
         btnRefreshResults.setFont(new Font("SansSerif", Font.BOLD, 11));
         btnRefreshResults.setFocusPainted(false);
         btnRefreshResults.setEnabled(false);
         btnRefreshResults.addActionListener(e -> requestCalculateResults());
         tableBottomBar.add(btnRefreshResults);
+
+        btnExportCsv = new JButton("Xuất Báo Cáo (.csv)");
+        btnExportCsv.setFont(new Font("SansSerif", Font.BOLD, 11));
+        btnExportCsv.setBackground(new Color(40, 167, 69));
+        btnExportCsv.setForeground(Color.WHITE);
+        btnExportCsv.setFocusPainted(false);
+        btnExportCsv.addActionListener(e -> exportTableToCsv());
+        tableBottomBar.add(btnExportCsv);
+
+        JButton btnStatistics = new JButton("Thống Kê & Biểu Đồ");
+        btnStatistics.setFont(new Font("SansSerif", Font.BOLD, 11));
+        btnStatistics.setBackground(new Color(23, 162, 184));
+        btnStatistics.setForeground(Color.WHITE);
+        btnStatistics.setFocusPainted(false);
+        btnStatistics.addActionListener(e -> openStatisticsDialog());
+        tableBottomBar.add(btnStatistics);
+
         tableResultPanel.add(tableBottomBar, BorderLayout.SOUTH);
 
         JSplitPane horizontalSplit = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT, inputWrapper, tableResultPanel);
@@ -260,6 +342,7 @@ public class MainClientFrame extends JFrame {
             btnSendStudent.setEnabled(true);
             btnUploadFile.setEnabled(true);
             btnRefreshResults.setEnabled(true);
+            btnDeleteSelected.setEnabled(true);
             lblStatusMessage.setText("Kết nối CSDL thành công! Bạn có thể nhập sinh viên hoặc đính kèm file mẫu.");
             startAutoSync();
         } else {
@@ -268,6 +351,7 @@ public class MainClientFrame extends JFrame {
             btnSendStudent.setEnabled(false);
             btnUploadFile.setEnabled(false);
             btnRefreshResults.setEnabled(false);
+            btnDeleteSelected.setEnabled(false);
             stopAutoSync();
         }
     }
@@ -372,12 +456,26 @@ public class MainClientFrame extends JFrame {
                 try {
                     synchronized (ClientSocketManager.getInstance()) {
                         ClientSocketManager.getInstance().sendPacket(CommandCode.CMD_ADD_STUDENT_REQ, jsonPayload);
-                        // Đọc gói tin phản hồi lưu sinh viên
+                        // Đọc gói tin phản hồi lưu sinh viên (bỏ qua gói broadcast nếu có sẵn trong buffer)
                         ProtocolPacket respPacket = ClientSocketManager.getInstance().readPacket();
-                        ServerResponseDTO resp = JsonUtil.parseServerResponse(respPacket.getPayload());
-                        if (!resp.isSuccess()) {
-                            errorMsg = resp.getMessage();
+                        if (respPacket.getCommandCode() == CommandCode.CMD_CALC_RESULTS_RESP) {
+                            List<StudentResultDTO> preResults = JsonUtil.parseStudentResults(respPacket.getPayload());
+                            SwingUtilities.invokeLater(() -> tableModel.setStudents(preResults));
+                            respPacket = ClientSocketManager.getInstance().readPacket();
+                        }
+
+                        if (respPacket.getCommandCode() == CommandCode.CMD_ERROR) {
+                            ServerResponseDTO err = JsonUtil.parseServerResponse(respPacket.getPayload());
+                            errorMsg = (err.getMessage() != null && !err.getMessage().isEmpty()) ? err.getMessage() : "Lỗi không xác định từ Server";
                             return null;
+                        }
+
+                        if (respPacket.getCommandCode() == CommandCode.CMD_ADD_STUDENT_RESP) {
+                            ServerResponseDTO resp = JsonUtil.parseServerResponse(respPacket.getPayload());
+                            if (!resp.isSuccess()) {
+                                errorMsg = resp.getMessage();
+                                return null;
+                            }
                         }
 
                         // Đọc tiếp gói tin danh sách kết quả tính ĐTB mới nhất
@@ -527,6 +625,231 @@ public class MainClientFrame extends JFrame {
                 }
             }
         }.execute();
+    }
+
+    private void loadStudentToForm(int modelRow) {
+        StudentResultDTO s = tableModel.getStudentAt(modelRow);
+        if (s == null) return;
+        txtStudentId.setText(s.getStudentId());
+        txtFullName.setText(s.getFullName());
+        txtMathScore.setText(String.valueOf(s.getMathScore()));
+        txtLiteratureScore.setText(String.valueOf(s.getLiteratureScore()));
+        txtEnglishScore.setText(String.valueOf(s.getEnglishScore()));
+        txtFullName.requestFocus();
+        lblStatusMessage.setText("Đang chỉnh sửa [" + s.getStudentId() + "] — Sửa thông tin bên trái rồi bấm 'Gửi Sinh Viên Lên Server' để lưu.");
+    }
+
+    private static class EditButtonRenderer extends JButton implements TableCellRenderer {
+        private static final long serialVersionUID = 1L;
+
+        EditButtonRenderer() {
+            setOpaque(true);
+            setFont(new Font("SansSerif", Font.BOLD, 11));
+            setBackground(new Color(255, 193, 7));
+            setForeground(Color.BLACK);
+            setFocusPainted(false);
+        }
+
+        @Override
+        public java.awt.Component getTableCellRendererComponent(JTable table, Object value,
+                boolean isSelected, boolean hasFocus, int row, int column) {
+            setText(value != null ? value.toString() : "Sửa");
+            return this;
+        }
+    }
+
+    private class EditButtonEditor extends DefaultCellEditor {
+        private static final long serialVersionUID = 1L;
+        private final JButton button;
+        private int editingModelRow = -1;
+
+        EditButtonEditor(JCheckBox checkBox) {
+            super(checkBox);
+            button = new JButton("Sửa");
+            button.setOpaque(true);
+            button.setFont(new Font("SansSerif", Font.BOLD, 11));
+            button.setBackground(new Color(255, 193, 7));
+            button.setForeground(Color.BLACK);
+            button.setFocusPainted(false);
+            button.addActionListener(e -> {
+                int row = editingModelRow;
+                fireEditingStopped();
+                if (row >= 0) {
+                    loadStudentToForm(row);
+                }
+            });
+        }
+
+        @Override
+        public java.awt.Component getTableCellEditorComponent(JTable table, Object value,
+                boolean isSelected, int row, int column) {
+            editingModelRow = table.convertRowIndexToModel(row);
+            button.setText(value != null ? value.toString() : "Sửa");
+            return button;
+        }
+
+        @Override
+        public Object getCellEditorValue() {
+            return "Sửa";
+        }
+    }
+
+    private void openStatisticsDialog() {
+        List<StudentResultDTO> currentList = new ArrayList<>();
+        for (int i = 0; i < tableModel.getRowCount(); i++) {
+            StudentResultDTO s = tableModel.getStudentAt(i);
+            if (s != null) currentList.add(s);
+        }
+        StatisticsDialog dialog = new StatisticsDialog(this, currentList);
+        dialog.setVisible(true);
+    }
+
+    private void exportTableToCsv() {
+        int visibleCount = tblResults.getRowCount();
+        if (visibleCount == 0) {
+            JOptionPane.showMessageDialog(this, "Không có dữ liệu trên bảng để xuất báo cáo!", "Thông báo", JOptionPane.WARNING_MESSAGE);
+            return;
+        }
+
+        List<StudentResultDTO> exportList = new ArrayList<>(visibleCount);
+        for (int viewRow = 0; viewRow < visibleCount; viewRow++) {
+            int modelRow = tblResults.convertRowIndexToModel(viewRow);
+            StudentResultDTO s = tableModel.getStudentAt(modelRow);
+            if (s != null) {
+                exportList.add(s);
+            }
+        }
+
+        JFileChooser chooser = new JFileChooser(new File("."));
+        chooser.setSelectedFile(new File("bao_cao_diem_sinh_vien.csv"));
+        chooser.setDialogTitle("Xuất Báo Cáo Điểm Sinh Viên (.csv)");
+        if (chooser.showSaveDialog(this) != JFileChooser.APPROVE_OPTION) return;
+
+        File target = chooser.getSelectedFile();
+        btnExportCsv.setEnabled(false);
+        lblStatusMessage.setText("Đang xuất báo cáo ra file " + target.getName() + "...");
+
+        new SwingWorker<Void, Void>() {
+            private String errorMsg = null;
+
+            @Override
+            protected Void doInBackground() {
+                try {
+                    FileExportUtil.exportStudentsToCsv(target, exportList);
+                } catch (Exception e) {
+                    errorMsg = e.getMessage();
+                }
+                return null;
+            }
+
+            @Override
+            protected void done() {
+                btnExportCsv.setEnabled(true);
+                if (errorMsg != null) {
+                    JOptionPane.showMessageDialog(MainClientFrame.this, "Lỗi xuất file: " + errorMsg, "Lỗi", JOptionPane.ERROR_MESSAGE);
+                    lblStatusMessage.setText("Xuất file thất bại: " + errorMsg);
+                } else {
+                    JOptionPane.showMessageDialog(MainClientFrame.this,
+                            "Đã xuất thành công " + exportList.size() + " sinh viên ra:\n" + target.getAbsolutePath(),
+                            "Thành công", JOptionPane.INFORMATION_MESSAGE);
+                    lblStatusMessage.setText("Đã xuất báo cáo CSV thành công (" + exportList.size() + " sinh viên).");
+                }
+            }
+        }.execute();
+    }
+
+    private void deleteSelectedStudents() {
+        int[] viewRows = tblResults.getSelectedRows();
+        if (viewRows.length == 0) {
+            JOptionPane.showMessageDialog(this, "Vui lòng chọn ít nhất một sinh viên trên bảng để xóa!", "Thông báo", JOptionPane.WARNING_MESSAGE);
+            return;
+        }
+
+        List<String> idsToDelete = new ArrayList<>();
+        for (int viewRow : viewRows) {
+            int modelRow = tblResults.convertRowIndexToModel(viewRow);
+            StudentResultDTO s = tableModel.getStudentAt(modelRow);
+            if (s != null) {
+                idsToDelete.add(s.getStudentId());
+            }
+        }
+
+        int confirm = JOptionPane.showConfirmDialog(this,
+                "Bạn có chắc chắn muốn xóa " + idsToDelete.size() + " sinh viên đã chọn khỏi CSDL?",
+                "Xác nhận xóa", JOptionPane.YES_NO_OPTION, JOptionPane.WARNING_MESSAGE);
+        if (confirm != JOptionPane.YES_OPTION) return;
+
+        btnDeleteSelected.setEnabled(false);
+        lblStatusMessage.setText("Đang gửi yêu cầu xóa " + idsToDelete.size() + " sinh viên lên Server...");
+
+        new SwingWorker<String, Void>() {
+            private String errorMsg = null;
+
+            @Override
+            protected String doInBackground() {
+                try {
+                    String json = JsonUtil.toDeleteIdsJson(idsToDelete);
+                    synchronized (ClientSocketManager.getInstance()) {
+                        ClientSocketManager.getInstance().sendPacket(CommandCode.CMD_DELETE_STUDENT_REQ, json);
+                        ProtocolPacket respPacket = ClientSocketManager.getInstance().readPacket();
+                        if (respPacket.getCommandCode() == CommandCode.CMD_DELETE_STUDENT_RESP) {
+                            ServerResponseDTO resp = JsonUtil.parseServerResponse(respPacket.getPayload());
+                            if (!resp.isSuccess()) {
+                                errorMsg = resp.getMessage();
+                                return null;
+                            }
+                            ProtocolPacket updatePacket = ClientSocketManager.getInstance().readPacket();
+                            if (updatePacket.getCommandCode() == CommandCode.CMD_CALC_RESULTS_RESP) {
+                                List<StudentResultDTO> updatedList = JsonUtil.parseStudentResults(updatePacket.getPayload());
+                                SwingUtilities.invokeLater(() -> tableModel.setStudents(updatedList));
+                            }
+                            return resp.getMessage();
+                        } else if (respPacket.getCommandCode() == CommandCode.CMD_ERROR) {
+                            errorMsg = JsonUtil.parseServerResponse(respPacket.getPayload()).getMessage();
+                        }
+                    }
+                } catch (Exception e) {
+                    errorMsg = e.getMessage();
+                }
+                return null;
+            }
+
+            @Override
+            protected void done() {
+                btnDeleteSelected.setEnabled(true);
+                if (errorMsg != null) {
+                    JOptionPane.showMessageDialog(MainClientFrame.this, "Lỗi xóa sinh viên: " + errorMsg, "Lỗi", JOptionPane.ERROR_MESSAGE);
+                    lblStatusMessage.setText("Xóa thất bại: " + errorMsg);
+                } else {
+                    try {
+                        String msg = get();
+                        lblStatusMessage.setText(msg != null ? msg : "Đã xóa thành công!");
+                    } catch (Exception ignored) {}
+                }
+            }
+        }.execute();
+    }
+
+    private void applyTableFilter() {
+        if (tableSorter == null) return;
+        List<RowFilter<StudentTableModel, Integer>> filters = new ArrayList<>();
+
+        String keyword = txtSearch.getText().trim();
+        if (!keyword.isEmpty()) {
+            // Tìm không phân biệt hoa thường trên cột 1 (Mã SV) và cột 2 (Họ và Tên)
+            filters.add(RowFilter.regexFilter("(?iu)" + Pattern.quote(keyword), 1, 2));
+        }
+
+        String selectedRank = (String) cbFilterRank.getSelectedItem();
+        if (selectedRank != null && !"Tất cả".equals(selectedRank)) {
+            filters.add(RowFilter.regexFilter("^" + Pattern.quote(selectedRank) + "$", 7));
+        }
+
+        if (filters.isEmpty()) {
+            tableSorter.setRowFilter(null);
+        } else {
+            tableSorter.setRowFilter(RowFilter.andFilter(filters));
+        }
     }
 
     private void downloadSampleTemplate() {

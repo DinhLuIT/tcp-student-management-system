@@ -53,3 +53,7 @@ out/
 *.swp
 *.bak
 *~
+
+# Project Roadmap & Internal Planning (Ignored from Git)
+ROADMAP_NANG_CAP_TINH_NANG_CHI_TIET.md
+

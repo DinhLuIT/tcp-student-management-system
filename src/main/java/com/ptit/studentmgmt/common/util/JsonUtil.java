@@ -197,6 +197,35 @@ public final class JsonUtil {
         return defaultVal;
     }
 
+    public static String toDeleteIdsJson(List<String> ids) {
+        StringBuilder sb = new StringBuilder("{\"studentIds\":[");
+        if (ids != null) {
+            for (int i = 0; i < ids.size(); i++) {
+                if (i > 0) sb.append(",");
+                sb.append("\"").append(escape(ids.get(i))).append("\"");
+            }
+        }
+        sb.append("]}");
+        return sb.toString();
+    }
+
+    public static List<String> parseDeleteIds(String json) {
+        List<String> list = new ArrayList<>();
+        if (json == null || json.isEmpty()) return list;
+        Pattern arrayPattern = Pattern.compile("\"studentIds\"\\s*:\\s*\\[(.*?)\\]", Pattern.DOTALL);
+        Matcher am = arrayPattern.matcher(json);
+        if (am.find()) {
+            String content = am.group(1);
+            Pattern itemPattern = Pattern.compile("\"((?:[^\"\\\\]|\\\\.)*)\"");
+            Matcher im = itemPattern.matcher(content);
+            while (im.find()) {
+                String val = unescape(im.group(1)).trim();
+                if (!val.isEmpty()) list.add(val);
+            }
+        }
+        return list;
+    }
+
     private static String escape(String s) {
         if (s == null) return "";
         return s.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n").replace("\r", "");
