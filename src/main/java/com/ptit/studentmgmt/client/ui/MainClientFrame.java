@@ -45,8 +45,11 @@ import javax.swing.SwingUtilities;
 import javax.swing.SwingWorker;
 import javax.swing.border.EmptyBorder;
 import javax.swing.border.TitledBorder;
+import javax.swing.DefaultCellEditor;
+import javax.swing.JCheckBox;
 import javax.swing.event.DocumentEvent;
 import javax.swing.event.DocumentListener;
+import javax.swing.table.TableCellRenderer;
 import javax.swing.table.TableRowSorter;
 
 public class MainClientFrame extends JFrame {
@@ -247,6 +250,12 @@ public class MainClientFrame extends JFrame {
         tblResults.setRowHeight(25);
         tblResults.getTableHeader().setFont(new Font("SansSerif", Font.BOLD, 12));
         tblResults.getTableHeader().setBackground(new Color(240, 240, 240));
+
+        // Cột nút "Sửa" cho từng hàng (cột 8)
+        tblResults.getColumnModel().getColumn(8).setPreferredWidth(65);
+        tblResults.getColumnModel().getColumn(8).setMaxWidth(80);
+        tblResults.getColumnModel().getColumn(8).setCellRenderer(new EditButtonRenderer());
+        tblResults.getColumnModel().getColumn(8).setCellEditor(new EditButtonEditor(new JCheckBox()));
 
         // Context menu chuột phải trên bảng
         JPopupMenu popupMenu = new JPopupMenu();
@@ -616,6 +625,73 @@ public class MainClientFrame extends JFrame {
                 }
             }
         }.execute();
+    }
+
+    private void loadStudentToForm(int modelRow) {
+        StudentResultDTO s = tableModel.getStudentAt(modelRow);
+        if (s == null) return;
+        txtStudentId.setText(s.getStudentId());
+        txtFullName.setText(s.getFullName());
+        txtMathScore.setText(String.valueOf(s.getMathScore()));
+        txtLiteratureScore.setText(String.valueOf(s.getLiteratureScore()));
+        txtEnglishScore.setText(String.valueOf(s.getEnglishScore()));
+        txtFullName.requestFocus();
+        lblStatusMessage.setText("Đang chỉnh sửa [" + s.getStudentId() + "] — Sửa thông tin bên trái rồi bấm 'Gửi Sinh Viên Lên Server' để lưu.");
+    }
+
+    private static class EditButtonRenderer extends JButton implements TableCellRenderer {
+        private static final long serialVersionUID = 1L;
+
+        EditButtonRenderer() {
+            setOpaque(true);
+            setFont(new Font("SansSerif", Font.BOLD, 11));
+            setBackground(new Color(255, 193, 7));
+            setForeground(Color.BLACK);
+            setFocusPainted(false);
+        }
+
+        @Override
+        public java.awt.Component getTableCellRendererComponent(JTable table, Object value,
+                boolean isSelected, boolean hasFocus, int row, int column) {
+            setText(value != null ? value.toString() : "Sửa");
+            return this;
+        }
+    }
+
+    private class EditButtonEditor extends DefaultCellEditor {
+        private static final long serialVersionUID = 1L;
+        private final JButton button;
+        private int editingModelRow = -1;
+
+        EditButtonEditor(JCheckBox checkBox) {
+            super(checkBox);
+            button = new JButton("Sửa");
+            button.setOpaque(true);
+            button.setFont(new Font("SansSerif", Font.BOLD, 11));
+            button.setBackground(new Color(255, 193, 7));
+            button.setForeground(Color.BLACK);
+            button.setFocusPainted(false);
+            button.addActionListener(e -> {
+                int row = editingModelRow;
+                fireEditingStopped();
+                if (row >= 0) {
+                    loadStudentToForm(row);
+                }
+            });
+        }
+
+        @Override
+        public java.awt.Component getTableCellEditorComponent(JTable table, Object value,
+                boolean isSelected, int row, int column) {
+            editingModelRow = table.convertRowIndexToModel(row);
+            button.setText(value != null ? value.toString() : "Sửa");
+            return button;
+        }
+
+        @Override
+        public Object getCellEditorValue() {
+            return "Sửa";
+        }
     }
 
     private void openStatisticsDialog() {
